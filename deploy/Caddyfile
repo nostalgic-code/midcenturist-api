@@ -1,0 +1,18 @@
+# Caddy gets and renews the HTTPS certificates by itself.
+{$SITE_DOMAINS} {
+	@www host www.midcenturist.co.za
+	redir @www https://midcenturist.co.za{uri} permanent
+	encode gzip
+	reverse_proxy website:3000
+}
+
+{$CMS_DOMAIN} {
+	header X-Robots-Tag "noindex, nofollow"
+	encode gzip
+	reverse_proxy cms:3000
+}
+
+{$API_DOMAIN} {
+	encode gzip
+	reverse_proxy api:8000
+}
