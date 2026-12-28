@@ -34,6 +34,7 @@ def admin_list_enquiries():
     return jsonify({
         "enquiries": [e.to_dict() for e in enquiries],
         "total": total,
+        "unread_count": Enquiry.query.filter_by(status="unread").count(),
         "page": page,
         "limit": limit,
     })

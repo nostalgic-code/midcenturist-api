@@ -1,29 +1,13 @@
-import re
 from flask import Blueprint, request, jsonify
 from app.extensions import db
 from app.models import UpcomingItem, Product, ProductVariant
 from app.utils.security import require_admin
+from app.utils.text import unique_product_slug
 from app.utils.validators import sanitise_string
 
 admin_upcoming_bp = Blueprint("admin_upcoming", __name__)
 
 VALID_UPCOMING_STATUSES = {"coming-soon", "sourced", "in-restoration", "expected-this-week"}
-
-
-def _slugify(text: str) -> str:
-    text = text.lower().strip()
-    text = re.sub(r"[^\w\s-]", "", text)
-    return re.sub(r"[\s_-]+", "-", text).strip("-")
-
-
-def _unique_slug(name: str) -> str:
-    base = _slugify(name)
-    slug = base
-    counter = 1
-    while Product.query.filter_by(slug=slug).first():
-        slug = f"{base}-{counter}"
-        counter += 1
-    return slug
 
 
 @admin_upcoming_bp.get("/upcoming")
@@ -137,7 +121,7 @@ def admin_convert_upcoming(item_id: str):
 
     product = Product(
         name=item.name,
-        slug=_unique_slug(item.name),
+        slug=unique_product_slug(item.name),
         description=item.description,
         status="draft",
     )

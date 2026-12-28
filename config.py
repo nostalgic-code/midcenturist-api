@@ -58,7 +58,7 @@ class ProductionConfig(Config):
     def init_app(cls, app):
         db_url = cls.SQLALCHEMY_DATABASE_URI
         if db_url and db_url.startswith("postgres://"):
-            cls.SQLALCHEMY_DATABASE_URI = db_url.replace("postgres://", "postgresql://", 1)
+            app.config["SQLALCHEMY_DATABASE_URI"] = db_url.replace("postgres://", "postgresql://", 1)
 
 
 config = {
