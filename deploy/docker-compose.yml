@@ -1,0 +1,96 @@
+# Midcenturist on one server: website, CMS, API, database and HTTPS.
+# Expects the three repos side by side in one folder. Settings live in deploy/.env.
+name: midcenturist
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: midcenturist
+      POSTGRES_DB: midcenturist
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in deploy/.env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U midcenturist -d midcenturist"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      FLASK_ENV: production
+      DATABASE_URL: postgresql://midcenturist:${POSTGRES_PASSWORD:?set in deploy/.env}@db:5432/midcenturist
+      SECRET_KEY: ${SECRET_KEY:?set in deploy/.env}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?set in deploy/.env}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?set in deploy/.env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set in deploy/.env}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set in deploy/.env}
+      PAYFAST_MERCHANT_ID: ${PAYFAST_MERCHANT_ID:-}
+      PAYFAST_MERCHANT_KEY: ${PAYFAST_MERCHANT_KEY:-}
+      PAYFAST_PASSPHRASE: ${PAYFAST_PASSPHRASE:-}
+      PAYFAST_SANDBOX: ${PAYFAST_SANDBOX:-true}
+      YOCO_SECRET_KEY: ${YOCO_SECRET_KEY:-}
+      YOCO_SANDBOX: ${YOCO_SANDBOX:-true}
+      INSTAGRAM_ACCESS_TOKEN: ${INSTAGRAM_ACCESS_TOKEN:-}
+      INSTAGRAM_BUSINESS_ACCOUNT_ID: ${INSTAGRAM_BUSINESS_ACCOUNT_ID:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      CLIENT_EMAIL: ${CLIENT_EMAIL:-}
+      FROM_EMAIL: ${FROM_EMAIL:-noreply@midcenturist.co.za}
+
+  website:
+    build:
+      context: ../../midcenturist-official/app
+      dockerfile: ../../midcenturist-api/deploy/Dockerfile.next
+      args:
+        NEXT_PUBLIC_API_URL: https://${API_DOMAIN:?set in deploy/.env}
+    restart: unless-stopped
+    logging: *logging
+
+  cms:
+    build:
+      context: ../../midcenturist-crm-demo
+      dockerfile: ../midcenturist-api/deploy/Dockerfile.next
+      args:
+        NEXT_PUBLIC_API_URL: https://${API_DOMAIN:?set in deploy/.env}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      NEXTAUTH_URL: https://${CMS_DOMAIN:?set in deploy/.env}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?set in deploy/.env}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *logging
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_DOMAINS: ${SITE_DOMAINS:?set in deploy/.env}
+      CMS_DOMAIN: ${CMS_DOMAIN}
+      API_DOMAIN: ${API_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        # The website and CMS reach the API by its public name without leaving the server.
+        aliases: ["${API_DOMAIN}"]
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:
