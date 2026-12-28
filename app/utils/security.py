@@ -2,7 +2,7 @@ import hmac
 import hashlib
 import jwt
 from functools import wraps
-from flask import request, jsonify, current_app
+from flask import g, request, jsonify, current_app
 from datetime import datetime, timezone, timedelta
 
 
@@ -18,7 +18,7 @@ def require_admin(f):
 
         token = auth.split(" ", 1)[1]
         try:
-            jwt.decode(
+            claims = jwt.decode(
                 token,
                 current_app.config["ADMIN_JWT_SECRET"],
                 algorithms=["HS256"],
@@ -28,6 +28,7 @@ def require_admin(f):
         except jwt.InvalidTokenError:
             return jsonify({"error": "Invalid token"}), 401
 
+        g.admin_email = claims.get("sub", "")
         return f(*args, **kwargs)
     return decorated
 

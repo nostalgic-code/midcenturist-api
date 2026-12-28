@@ -1,6 +1,7 @@
 from flask import Flask
 from config import config
 from app.extensions import db, migrate, cors, limiter, talisman
+from werkzeug.middleware.proxy_fix import ProxyFix
 import os
 
 
@@ -14,6 +15,11 @@ def create_app(config_name: str = None) -> Flask:
     # Call init_app for production fixes (postgres:// → postgresql://)
     if hasattr(config[config_name], "init_app"):
         config[config_name].init_app(app)
+
+    # Render terminates HTTPS in front of the app: trust its proxy headers so image
+    # URLs come out as https:// and rate limits apply per visitor, not to everyone.
+    if not app.debug:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0)
 
     # Extensions
     db.init_app(app)
@@ -42,7 +48,8 @@ def create_app(config_name: str = None) -> Flask:
     from app.routes.cart import cart_bp
     from app.routes.orders import orders_bp
     # from app.routes.payments import payments_bp  # TODO: Enable after payment gateway is decided
-    from app.routes.newsletter import newsletter_bp
+    from app.routes.newsletter import newsletter_bp, reviews_bp
+    from app.routes.enquiries import enquiries_bp
     from app.routes.images import images_bp
     from app.routes.admin.products import admin_products_bp
     from app.routes.admin.orders import admin_orders_bp, admin_categories_bp, admin_instagram_bp, admin_reviews_bp
@@ -57,6 +64,8 @@ def create_app(config_name: str = None) -> Flask:
     app.register_blueprint(orders_bp, url_prefix="/api")
     # app.register_blueprint(payments_bp, url_prefix="/api/payments")  # TODO: Enable after payment gateway is decided
     app.register_blueprint(newsletter_bp, url_prefix="/api")
+    app.register_blueprint(reviews_bp, url_prefix="/api")
+    app.register_blueprint(enquiries_bp, url_prefix="/api")
     app.register_blueprint(images_bp, url_prefix="/api")
     app.register_blueprint(admin_auth_bp, url_prefix="/api/admin")
     app.register_blueprint(admin_products_bp, url_prefix="/api/admin")

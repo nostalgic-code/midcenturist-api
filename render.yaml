@@ -45,7 +45,7 @@ services:
       - key: FROM_EMAIL
         value: noreply@midcenturist.co.za
       - key: ALLOWED_ORIGINS
-        value: https://midcenturist.co.za,https://www.midcenturist.co.za,http://localhost:3000,http://localhost:3001
+        value: https://midcenturist-official.vercel.app,https://midcenturist.co.za,https://www.midcenturist.co.za,http://localhost:3000,http://localhost:3001
       - key: REDIS_URL
         sync: false
 

@@ -1,12 +1,21 @@
 import hmac
-import jwt
 from datetime import datetime, timezone
-from flask import Blueprint, request, jsonify, current_app
+from flask import Blueprint, g, request, jsonify, current_app
+from werkzeug.security import check_password_hash, generate_password_hash
 from app.extensions import db, limiter
-from app.models import Product, Order, Category, Collection, Subscriber, Review
+from app.models import Product, Order, Subscriber, Review, Enquiry, AdminPassword
 from app.utils.security import generate_admin_token, require_admin
 
 admin_auth_bp = Blueprint("admin_auth", __name__)
+
+
+def _password_ok(email: str, password: str) -> bool:
+    """A password changed in the CMS wins; otherwise use ADMIN_PASSWORD."""
+    saved = db.session.get(AdminPassword, email)
+    if saved:
+        return check_password_hash(saved.password_hash, password)
+    expected = current_app.config.get("ADMIN_PASSWORD", "")
+    return bool(expected) and hmac.compare_digest(password.encode(), expected.encode())
 
 
 @admin_auth_bp.post("/login")
@@ -31,14 +40,37 @@ def admin_login():
         return jsonify({"error": "Admin credentials not configured"}), 500
 
     # Constant-time comparison to prevent timing attacks
-    email_match = hmac.compare_digest(email, expected_email)
-    password_match = hmac.compare_digest(password, expected_password)
+    email_match = hmac.compare_digest(email.encode(), expected_email.encode())
+    password_match = _password_ok(expected_email, password)
 
     if not email_match or not password_match:
         return jsonify({"error": "Invalid email or password"}), 401
 
     token = generate_admin_token(email)
     return jsonify({"token": token, "expires_in": 86400})
+
+
+@admin_auth_bp.post("/password")
+@limiter.limit("5 per minute")
+@require_admin
+def admin_change_password():
+    """
+    POST /api/admin/password
+    Body: { "current_password": "...", "new_password": "..." }
+    """
+    data = request.get_json(silent=True) or {}
+    new_password = data.get("new_password") or ""
+
+    if not _password_ok(g.admin_email, data.get("current_password") or ""):
+        return jsonify({"error": "Current password is incorrect"}), 403
+    if len(new_password) < 8:
+        return jsonify({"error": "New password must be at least 8 characters"}), 422
+
+    saved = db.session.get(AdminPassword, g.admin_email) or AdminPassword(email=g.admin_email)
+    saved.password_hash = generate_password_hash(new_password)
+    db.session.add(saved)
+    db.session.commit()
+    return jsonify({"message": "Password changed"})
 
 
 @admin_auth_bp.get("/dashboard")
@@ -61,6 +93,8 @@ def admin_dashboard():
     total_subscribers = Subscriber.query.filter_by(is_active=True).count()
     pending_reviews = Review.query.filter_by(is_approved=False).count()
 
+    unread_enquiries = Enquiry.query.filter_by(status="unread").count()
+
     # Drafts created from Instagram
     drafts_from_instagram = Product.query.filter(
         Product.status == "draft",
@@ -75,5 +109,6 @@ def admin_dashboard():
         "pending_orders": pending_orders,
         "total_subscribers": total_subscribers,
         "pending_reviews": pending_reviews,
+        "unread_enquiries": unread_enquiries,
         "drafts_from_instagram": drafts_from_instagram,
     })

@@ -1,36 +1,26 @@
-import re
 from datetime import datetime, timezone, timedelta
 from flask import Blueprint, request, jsonify
 from app.extensions import db, limiter
-from app.models import Product, ProductVariant, ProductImage, Category
+from app.models import Product, ProductVariant, ProductImage, Category, archive_expired_sales
 from app.utils.security import require_admin
+from app.utils.text import unique_product_slug
 from app.utils.validators import validate_product, sanitise_string
 
 admin_products_bp = Blueprint("admin_products", __name__)
 
 
-def slugify(text: str) -> str:
-    text = text.lower().strip()
-    text = re.sub(r"[^\w\s-]", "", text)
-    text = re.sub(r"[\s_-]+", "-", text)
-    text = re.sub(r"^-+|-+$", "", text)
-    return text
-
-
-def unique_slug(name: str) -> str:
-    base = slugify(name)
-    slug = base
-    counter = 1
-    while Product.query.filter_by(slug=slug).first():
-        slug = f"{base}-{counter}"
-        counter += 1
-    return slug
+def _set_sold(product):
+    product.sold_at = datetime.now(timezone.utc)
+    product.archive_at = product.sold_at + timedelta(days=30)
+    for variant in product.variants:
+        variant.is_available = False
 
 
 @admin_products_bp.get("/products")
 @require_admin
 def admin_list_products():
     """GET /api/admin/products — all products, all statuses."""
+    archive_expired_sales()
     q = Product.query
 
     status = request.args.get("status")
@@ -51,9 +41,9 @@ def admin_list_products():
     if sort == "newest":
         q = q.order_by(Product.created_at.desc())
     elif sort == "price-high":
-        q = q.join(ProductVariant).order_by(ProductVariant.price.desc())
+        q = q.outerjoin(ProductVariant).order_by(ProductVariant.price.desc())
     elif sort == "price-low":
-        q = q.join(ProductVariant).order_by(ProductVariant.price.asc())
+        q = q.outerjoin(ProductVariant).order_by(ProductVariant.price.asc())
     elif sort == "name":
         q = q.order_by(Product.name.asc())
 
@@ -97,7 +87,7 @@ def admin_create_product():
 
     product = Product(
         name=sanitise_string(data["name"], 255),
-        slug=unique_slug(data["name"]),
+        slug=unique_product_slug(data["name"]),
         description=sanitise_string(data.get("description"), 10000),
         category_id=category_id,
         era=sanitise_string(data.get("era"), 100),
@@ -162,10 +152,28 @@ def admin_update_product(product_id: str):
         cat = Category.query.filter_by(id=data["category_id"]).first()
         product.category_id = cat.id if cat else None
 
+    # Single-price products: price and sale_price live on the default variant
+    if data.get("price") is not None or "sale_price" in data:
+        variant = product.variants[0] if product.variants else None
+        if variant is None and data.get("price") is not None:
+            variant = ProductVariant(price=float(data["price"]), stock_qty=1)
+            product.variants.append(variant)
+        if variant is not None:
+            if data.get("price") is not None:
+                variant.price = float(data["price"])
+            if "sale_price" in data:
+                variant.sale_price = float(data["sale_price"]) if data["sale_price"] else None
+
     # Handle sold status automatically
-    if data.get("status") == "sold" and not product.sold_at:
-        product.sold_at = datetime.now(timezone.utc)
-        product.archive_at = product.sold_at + timedelta(days=30)
+    if product.status == "sold" and not product.sold_at:
+        _set_sold(product)
+    elif data.get("status") in ("live", "draft") and product.sold_at:
+        # Back on sale after being marked sold
+        product.sold_at = None
+        product.archive_at = None
+        for variant in product.variants:
+            variant.stock_qty = max(variant.stock_qty or 0, 1)
+            variant.is_available = True
 
     db.session.commit()
     return jsonify(product.to_dict())
@@ -180,12 +188,7 @@ def admin_mark_sold(product_id: str):
         return jsonify({"error": "Product not found"}), 404
 
     product.status = "sold"
-    product.sold_at = datetime.now(timezone.utc)
-    product.archive_at = product.sold_at + timedelta(days=30)
-
-    # Mark all variants unavailable
-    for variant in product.variants:
-        variant.is_available = False
+    _set_sold(product)
 
     db.session.commit()
     return jsonify(product.to_dict())

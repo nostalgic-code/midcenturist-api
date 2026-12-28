@@ -1,9 +1,11 @@
 from flask import Blueprint, request, jsonify
 from app.extensions import db, limiter
-from app.models import Product, Category, Collection
+from app.models import Product, Category, Collection, archive_expired_sales
 from sqlalchemy import or_
 
 products_bp = Blueprint("products", __name__)
+
+PUBLIC_STATUSES = ("live", "sold", "archived")
 
 
 @products_bp.get("/products")
@@ -14,17 +16,21 @@ def list_products():
     Query params:
       category=slug
       collection=slug
-      status=live (default)
+      status=live (default) | sold | archived (sold pieces only)
       featured=true
       badge=New In|Last One|Sale
       page=1
       limit=24
     """
-    q = Product.query
+    archive_expired_sales()
 
-    # Default to live products only on public endpoint
+    # Drafts, and pieces removed in the CMS without being sold, are never public
     status = request.args.get("status", "live")
-    q = q.filter(Product.status == status)
+    if status not in PUBLIC_STATUSES:
+        return jsonify({"error": f"status must be one of: {', '.join(PUBLIC_STATUSES)}"}), 400
+    q = Product.query.filter(Product.status == status)
+    if status == "archived":
+        q = q.filter(Product.sold_at.isnot(None))
 
     category_slug = request.args.get("category")
     if category_slug:
@@ -99,10 +105,10 @@ def get_product(slug: str):
     """GET /api/products/:slug"""
     product = Product.query.filter_by(slug=slug).first()
 
-    if not product:
+    if not product or product.status == "draft":
         return jsonify({"error": "Product not found"}), 404
 
-    if product.status == "archived":
+    if product.status == "archived" and not product.sold_at:
         return jsonify({"error": "Product no longer available"}), 410
 
     return jsonify(product.to_dict(include_reviews=True))

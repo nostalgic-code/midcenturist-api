@@ -2,8 +2,8 @@ from flask import Blueprint, request, jsonify, current_app
 from app.extensions import db, limiter
 from app.models import Order, Category, Review, Product, ProductImage
 from app.utils.security import require_admin
+from app.utils.text import csv_response, slugify, unique_product_slug
 from app.utils.validators import sanitise_string, VALID_ORDER_STATUSES
-import re
 
 admin_orders_bp = Blueprint("admin_orders", __name__)
 admin_categories_bp = Blueprint("admin_categories", __name__)
@@ -36,6 +36,23 @@ def admin_list_orders():
         "total": total,
         "page": page,
     })
+
+
+@admin_orders_bp.get("/orders/export/csv")
+@require_admin
+def admin_export_orders():
+    """GET /api/admin/orders/export/csv"""
+    def address(a):
+        return ", ".join(str(v) for v in (a or {}).values() if v)
+
+    return csv_response("orders.csv", [
+        "Order", "Date", "Status", "Fulfilment", "Name", "Email", "Phone", "Items", "Total", "Address", "Notes",
+    ], ([
+        o.order_number, o.created_at.strftime("%Y-%m-%d %H:%M"), o.status, o.fulfillment_type,
+        o.billing_address.get("name"), o.billing_address.get("email"), o.billing_address.get("phone"),
+        "; ".join(f"{(i.product_snapshot or {}).get('product_name', 'Product')} x{i.quantity}" for i in o.items),
+        float(o.total_amount), address(o.shipping_address or o.collection_address), o.notes,
+    ] for o in Order.query.order_by(Order.created_at.desc())))
 
 
 @admin_orders_bp.get("/orders/<string:order_id>")
@@ -76,12 +93,6 @@ def admin_update_order_status(order_id: str):
 
 # ─── Admin Categories ─────────────────────────────────────────────────────────
 
-def _slugify(text: str) -> str:
-    text = text.lower().strip()
-    text = re.sub(r"[^\w\s-]", "", text)
-    return re.sub(r"[\s_-]+", "-", text).strip("-")
-
-
 @admin_categories_bp.post("/categories")
 @require_admin
 def admin_create_category():
@@ -90,7 +101,7 @@ def admin_create_category():
     if not name:
         return jsonify({"error": "name is required"}), 422
 
-    slug = _slugify(name)
+    slug = slugify(name)
     if Category.query.filter_by(slug=slug).first():
         return jsonify({"error": "A category with this name already exists"}), 409
 
@@ -113,8 +124,14 @@ def admin_update_category(category_id: str):
 
     data = request.get_json(silent=True) or {}
     if "name" in data:
-        cat.name = data["name"].strip()
-        cat.slug = _slugify(cat.name)
+        name = (data["name"] or "").strip()
+        if not name:
+            return jsonify({"error": "name is required"}), 422
+        slug = slugify(name)
+        if Category.query.filter(Category.slug == slug, Category.id != cat.id).first():
+            return jsonify({"error": "A category with this name already exists"}), 409
+        cat.name = name
+        cat.slug = slug
     if "parent_id" in data:
         cat.parent_id = data["parent_id"]
 
@@ -175,7 +192,7 @@ def admin_instagram_sync():
 
         product = Product(
             name=sanitise_string(name, 255),
-            slug=_unique_slug_from_name(name),
+            slug=unique_product_slug(name),
             description=sanitise_string(description, 10000),
             status="draft",
             instagram_post_id=post_id,
@@ -238,17 +255,6 @@ def admin_instagram_posts():
         post["already_imported"] = existing is not None
 
     return jsonify({"posts": posts})
-
-
-def _unique_slug_from_name(name: str) -> str:
-    import re as _re
-    base = _re.sub(r"[\s_-]+", "-", _re.sub(r"[^\w\s-]", "", name.lower().strip())).strip("-")
-    slug = base
-    counter = 1
-    while Product.query.filter_by(slug=slug).first():
-        slug = f"{base}-{counter}"
-        counter += 1
-    return slug
 
 
 # ─── Admin Reviews ────────────────────────────────────────────────────────────

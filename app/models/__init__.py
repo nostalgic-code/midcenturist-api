@@ -173,6 +173,15 @@ class Product(db.Model):
         return d
 
 
+def archive_expired_sales():
+    """Move sold pieces to the archive once their 30 days are up."""
+    moved = Product.query.filter(
+        Product.status == "sold", Product.archive_at <= now_utc()
+    ).update({"status": "archived"}, synchronize_session=False)
+    if moved:
+        db.session.commit()
+
+
 # ─── product variant ─────────────────────────────────────────────────────────
 
 class ProductVariant(db.Model):
@@ -443,6 +452,7 @@ class Review(db.Model):
         return {
             "id": str(self.id),
             "product_id": str(self.product_id) if self.product_id else None,
+            "product_name": self.product.name if self.product else None,
             "reviewer_name": self.reviewer_name,
             "email": self.email,
             "rating": self.rating,
@@ -511,6 +521,17 @@ class UpcomingItem(db.Model):
             "sort_order": self.sort_order,
             "created_at": self.created_at.isoformat(),
         }
+
+
+# ─── admin password ──────────────────────────────────────────────────────────
+
+class AdminPassword(db.Model):
+    """Password set from the CMS. Overrides ADMIN_PASSWORD for that email."""
+    __tablename__ = "admin_passwords"
+
+    email = db.Column(db.String(255), primary_key=True)
+    password_hash = db.Column(db.String(255), nullable=False)
+    updated_at = db.Column(db.DateTime(timezone=True), default=now_utc, onupdate=now_utc)
 
 
 # ─── enquiry ─────────────────────────────────────────────────────────────────
